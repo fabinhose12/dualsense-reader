@@ -1,275 +1,223 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Linq;
+using System.Collections.Concurrent;
+using System.Net.Sockets;
 using System.Text.Json;
-using System.Threading;
-using System.Threading.Tasks;
 using Fleck;
 using HidSharp;
 
 namespace DualSenseReader
 {
-    internal class Program
+    internal static class Program
     {
+        private const string Url = "ws://127.0.0.1:8181";
         private const int SONY_VID = 0x054C;
         private const int DUALSENSE_PID = 0x0CE6;
         private const int DUALSENSE_EDGE_PID = 0x0DF2;
+        private const int MaxDeadzone = 50;
 
-        private static readonly List<IWebSocketConnection> Sockets = new();
-
-        private static byte _offsetLX = 128;
-        private static byte _offsetLY = 128;
-        private static byte _offsetRX = 128;
-        private static byte _offsetRY = 128;
-
-        private static double _deadzoneLeftPercent = 0.10;  // 10% de deadzone padrão
-        private static double _deadzoneRightPercent = 0.10; // 10% de deadzone padrão
-
-        private static async Task Main(string[] args)
+        private sealed class Client
         {
-            Console.Clear();
-            Console.WriteLine("===========================================");
-            Console.WriteLine(" DualSense WebServer & Reader (Calibrado)  ");
-            Console.WriteLine("===========================================\n");
+            public string? Sent;
+            public Task? Pending;
+        }
 
-            var server = new WebSocketServer("ws://127.0.0.1:8181");
-            server.Start(socket =>
+        private static readonly ConcurrentDictionary<IWebSocketConnection, Client> Clients = new();
+
+        // Referências imutáveis trocadas inteiras: a leitura, o envio e a web usam threads diferentes.
+        private static volatile DualSenseState _raw = new();
+        private static volatile Calibration _calibration = new();
+        private static string? _lastLog;
+
+        internal static DualSenseState Current => _calibration.Apply(_raw);
+
+        private static async Task<int> Main(string[] args)
+        {
+            if (args.Contains("--testar")) return SelfTest.Run();
+
+            // O Fleck reutiliza a porta, então uma segunda cópia abriria sem erro e dividiria os clientes.
+            using var instance = new Mutex(true, "DualSenseReader", out bool first);
+            if (!first)
             {
-                socket.OnOpen = () =>
-                {
-                    Console.WriteLine($"\n[Web] Cliente conectado: {socket.ConnectionInfo.Id}");
-                    Sockets.Add(socket);
-                };
-                socket.OnClose = () =>
-                {
-                    Console.WriteLine($"\n[Web] Cliente desconectado: {socket.ConnectionInfo.Id}");
-                    Sockets.Remove(socket);
-                };
-                socket.OnMessage = message => HandleWebMessage(message);
-            });
-
-            Console.WriteLine("Servidor WebSocket rodando em ws://127.0.0.1:8181");
-            Console.WriteLine("Buscando controle DualSense (PS5)...");
-
-            var list = DeviceList.Local;
-            var hidDevice = list.GetHidDevices(SONY_VID)
-                                .FirstOrDefault(d => d.ProductID == DUALSENSE_PID || d.ProductID == DUALSENSE_EDGE_PID);
-
-            if (hidDevice == null)
-            {
-                Console.ForegroundColor = ConsoleColor.Red;
-                Console.WriteLine("\n[ERRO] DualSense não foi encontrado!");
-                Console.ResetColor();
-                return;
+                Console.Error.WriteLine("O DualSense Reader já está aberto em outra janela.");
+                return 1;
             }
 
-            if (!hidDevice.TryOpen(out HidStream stream))
+            using var cts = new CancellationTokenSource();
+            Console.CancelKeyPress += (_, e) =>
             {
-                Console.ForegroundColor = ConsoleColor.Yellow;
-                Console.WriteLine("\n[ATENÇÃO] Não foi possível abrir a conexão com o controle.");
-                Console.ResetColor();
-                return;
+                e.Cancel = true;
+                cts.Cancel();
+            };
+
+            using var server = new WebSocketServer(Url);
+            try
+            {
+                server.Start(Configure);
+            }
+            catch (SocketException ex)
+            {
+                Console.Error.WriteLine($"Não foi possível abrir {Url}: {ex.Message}");
+                return 1;
             }
 
-            using (stream)
+            Console.WriteLine($"DualSense Reader em {Url}. Abra o index.html no navegador. Ctrl+C encerra.");
+
+            var reader = Task.Run(() => ReadController(cts.Token));
+            await Broadcast(cts.Token);
+            await reader;
+            return 0;
+        }
+
+        private static void Configure(IWebSocketConnection socket)
+        {
+            socket.OnOpen = () =>
             {
-                stream.ReadTimeout = 1000;
-                byte[] buffer = new byte[hidDevice.GetMaxInputReportLength()];
+                if (IsLocalPage(socket.ConnectionInfo.Origin)) Clients[socket] = new Client();
+                else socket.Close();
+            };
+            socket.OnClose = () => Clients.TryRemove(socket, out _);
+            socket.OnMessage = message =>
+            {
+                if (Clients.ContainsKey(socket)) HandleWebMessage(message);
+            };
+        }
 
-                Console.WriteLine("\nConectado! Pressione [Ctrl + C] para encerrar.");
-                Console.WriteLine("------------------------------------------------------------------");
+        // Sem isto, qualquer site aberto no navegador poderia ler o controle. Arquivo local chega como "null".
+        internal static bool IsLocalPage(string? origin) =>
+            !Uri.TryCreate(origin, UriKind.Absolute, out var uri) || uri.IsLoopback;
 
-                using var cts = new CancellationTokenSource();
-                Console.CancelKeyPress += (sender, eventArgs) =>
+        private static void ReadController(CancellationToken ct)
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                try
                 {
-                    eventArgs.Cancel = true;
-                    cts.Cancel();
-                };
+                    var device = DeviceList.Local.GetHidDevices(SONY_VID)
+                        .FirstOrDefault(d => d.ProductID is DUALSENSE_PID or DUALSENSE_EDGE_PID);
 
-                while (!cts.Token.IsCancellationRequested)
-                {
-                    try
+                    if (device == null)
                     {
-                        int bytesRead = await stream.ReadAsync(buffer, 0, buffer.Length, cts.Token);
-
-                        if (bytesRead > 0)
+                        Log("Aguardando um DualSense por USB ou Bluetooth...");
+                    }
+                    else if (!device.TryOpen(out HidStream stream))
+                    {
+                        Log("O controle foi encontrado, mas não abriu. Feche Steam ou DS4Windows.");
+                    }
+                    else
+                    {
+                        using (stream)
                         {
-                            var state = ProcessBuffer(buffer, bytesRead);
-
-                            if (state != null)
-                            {
-                                if (Sockets.Any())
-                                {
-                                    string json = JsonSerializer.Serialize(state);
-                                    foreach (var socket in Sockets.ToList())
-                                    {
-                                        socket.Send(json);
-                                    }
-                                }
-
-                                PrintTerminalOutput(state);
-                            }
+                            stream.ReadTimeout = 1000;
+                            RequestFullReports(device, stream);
+                            Log("Controle conectado.");
+                            ReadReports(stream, device.GetMaxInputReportLength(), ct);
                         }
                     }
-                    catch (OperationCanceledException) { break; }
-                    catch (Exception ex)
-                    {
-                        Console.WriteLine($"\nErro durante a leitura: {ex.Message}");
-                        break;
-                    }
+                }
+                catch (Exception ex)
+                {
+                    Log($"Controle desconectado: {ex.Message}");
+                }
 
-                    await Task.Delay(10, cts.Token);
+                _raw = new DualSenseState();
+                ct.WaitHandle.WaitOne(1000);
+            }
+        }
+
+        // Por Bluetooth, ler o relatório de calibração faz o controle passar do modo reduzido para o completo.
+        private static void RequestFullReports(HidDevice device, HidStream stream)
+        {
+            try
+            {
+                var feature = new byte[device.GetMaxFeatureReportLength()];
+                feature[0] = 0x05;
+                stream.GetFeature(feature);
+            }
+            catch (Exception ex)
+            {
+                Log($"Modo completo indisponível, seguindo com o reduzido: {ex.Message}");
+            }
+        }
+
+        internal static void ReadReports(Stream stream, int reportLength, CancellationToken ct)
+        {
+            var buffer = new byte[reportLength];
+            while (!ct.IsCancellationRequested)
+            {
+                try
+                {
+                    int length = stream.Read(buffer, 0, buffer.Length);
+                    if (length == 0) return;
+                    if (DualSenseReport.Parse(buffer, length) is { } state) _raw = state;
+                }
+                catch (TimeoutException)
+                {
+                    // No modo reduzido o controle parado não envia nada; ele continua conectado.
                 }
             }
         }
 
-        private static void HandleWebMessage(string message)
+        private static async Task Broadcast(CancellationToken ct)
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(16));
+            string? printed = null;
+            try
+            {
+                while (await timer.WaitForNextTickAsync(ct))
+                {
+                    var state = Current;
+                    string json = JsonSerializer.Serialize(state);
+
+                    foreach (var (socket, client) in Clients)
+                    {
+                        // Cliente lento pula quadros em vez de acumular uma fila.
+                        if (client.Sent == json || !socket.IsAvailable || client.Pending is { IsCompleted: false }) continue;
+                        client.Sent = json;
+                        client.Pending = socket.Send(json);
+                    }
+
+                    if (json != printed && state.Connection != null && !Console.IsOutputRedirected)
+                    {
+                        printed = json;
+                        Console.Write($"\rLS:({state.CalibratedLX,5:F2},{state.CalibratedLY,5:F2}) | RS:({state.CalibratedRX,5:F2},{state.CalibratedRY,5:F2}) | L2:{state.L2,3}% R2:{state.R2,3}%   ");
+                    }
+                }
+            }
+            catch (OperationCanceledException) { }
+        }
+
+        internal static void HandleWebMessage(string message)
         {
             try
             {
                 using var doc = JsonDocument.Parse(message);
                 var root = doc.RootElement;
 
-                if (root.TryGetProperty("action", out var actionProp))
+                switch (root.GetProperty("action").GetString())
                 {
-                    string action = actionProp.GetString() ?? "";
-
-                    if (action == "calibrateCenter")
-                    {
-                        _offsetLX = _lastRawLX;
-                        _offsetLY = _lastRawLY;
-                        _offsetRX = _lastRawRX;
-                        _offsetRY = _lastRawRY;
-                        Console.WriteLine($"\n[CALIBRAÇÃO] Novo centro gravado: LS({_offsetLX},{_offsetLY}) RS({_offsetRX},{_offsetRY})");
-                    }
-                    else if (action == "resetCalibration")
-                    {
-                        _offsetLX = 128;
-                        _offsetLY = 128;
-                        _offsetRX = 128;
-                        _offsetRY = 128;
-                        Console.WriteLine("\n[CALIBRAÇÃO] Ponto zero restaurado para o valor de fábrica (128).");
-                    }
-                    else if (action == "setDeadzone" && root.TryGetProperty("value", out var valProp))
-                    {
-                        double val = valProp.GetDouble() / 100.0; // Converte 0-50% para 0.0-0.5
-                        _deadzoneLeftPercent = val;
-                        _deadzoneRightPercent = val;
-                        Console.WriteLine($"\n[CALIBRAÇÃO] Deadzone ajustada para {val * 100:F0}%");
-                    }
+                    case "calibrateCenter" when _raw is { Connection: not null } raw:
+                        _calibration = _calibration with { LX = raw.RawLX, LY = raw.RawLY, RX = raw.RawRX, RY = raw.RawRY };
+                        break;
+                    case "resetCalibration":
+                        _calibration = new Calibration();
+                        break;
+                    case "setDeadzone":
+                        // Em 100% a conta dividiria por zero.
+                        int value = (int)Math.Clamp(root.GetProperty("value").GetDouble(), 0, MaxDeadzone);
+                        _calibration = _calibration with { Deadzone = value };
+                        break;
                 }
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"\nErro ao processar mensagem Web: {ex.Message}");
+                Log($"Mensagem da tela ignorada: {ex.Message}");
             }
         }
 
-        private static byte _lastRawLX = 128, _lastRawLY = 128, _lastRawRX = 128, _lastRawRY = 128;
-
-        private static DualSenseState? ProcessBuffer(byte[] buffer, int length)
+        private static void Log(string message)
         {
-            if (length < 11) return null;
-
-            _lastRawLX = buffer[1];
-            _lastRawLY = buffer[2];
-            _lastRawRX = buffer[3];
-            _lastRawRY = buffer[4];
-
-            byte b8 = buffer[8];
-            byte b9 = buffer[9];
-            byte b10 = buffer[10];
-
-            var (calLX, calLY) = ApplyAnalogCalibration(_lastRawLX, _lastRawLY, _offsetLX, _offsetLY, _deadzoneLeftPercent);
-            var (calRX, calRY) = ApplyAnalogCalibration(_lastRawRX, _lastRawRY, _offsetRX, _offsetRY, _deadzoneRightPercent);
-
-            return new DualSenseState
-            {
-                RawLX = _lastRawLX,
-                RawLY = _lastRawLY,
-                RawRX = _lastRawRX,
-                RawRY = _lastRawRY,
-
-                CalibratedLX = calLX,
-                CalibratedLY = calLY,
-                CalibratedRX = calRX,
-                CalibratedRY = calRY,
-
-                L2 = (int)Math.Round((buffer[5] / 255.0) * 100),
-                R2 = (int)Math.Round((buffer[6] / 255.0) * 100),
-                DPad = b8 & 0x0F,
-                Square = (b8 & 0x10) != 0,
-                Cross = (b8 & 0x20) != 0,
-                Circle = (b8 & 0x40) != 0,
-                Triangle = (b8 & 0x80) != 0,
-                L1 = (b9 & 0x01) != 0,
-                R1 = (b9 & 0x02) != 0,
-                L2Click = (b9 & 0x04) != 0,
-                R2Click = (b9 & 0x08) != 0,
-                Create = (b9 & 0x10) != 0,
-                Options = (b9 & 0x20) != 0,
-                L3 = (b9 & 0x40) != 0,
-                R3 = (b9 & 0x80) != 0,
-                PS = (b10 & 0x01) != 0,
-                Touchpad = (b10 & 0x02) != 0,
-                Mute = (b10 & 0x04) != 0
-            };
+            if (message == _lastLog) return;
+            _lastLog = message;
+            Console.WriteLine($"\n{message}");
         }
-
-        private static (double normX, double normY) ApplyAnalogCalibration(byte rawX, byte rawY, byte offsetX, byte offsetY, double deadzonePercent)
-        {
-            double x = (rawX - offsetX) / 128.0;
-            double y = (rawY - offsetY) / 128.0;
-
-            double magnitude = Math.Sqrt(x * x + y * y);
-
-            if (magnitude < deadzonePercent)
-            {
-                return (0.0, 0.0);
-            }
-
-            double normalizedMagnitude = Math.Min(1.0, (magnitude - deadzonePercent) / (1.0 - deadzonePercent));
-            double scale = normalizedMagnitude / magnitude;
-
-            return (x * scale, y * scale);
-        }
-
-        private static void PrintTerminalOutput(DualSenseState state)
-        {
-            Console.SetCursorPosition(0, Console.CursorTop);
-            Console.Write($"LS:({state.CalibratedLX,5:F2},{state.CalibratedLY,5:F2}) | RS:({state.CalibratedRX,5:F2},{state.CalibratedRY,5:F2}) | L2:{state.L2,3}% R2:{state.R2,3}%   ");
-        }
-    }
-
-    public class DualSenseState
-    {
-        public byte RawLX { get; set; }
-        public byte RawLY { get; set; }
-        public byte RawRX { get; set; }
-        public byte RawRY { get; set; }
-
-        public double CalibratedLX { get; set; }
-        public double CalibratedLY { get; set; }
-        public double CalibratedRX { get; set; }
-        public double CalibratedRY { get; set; }
-
-        public int L2 { get; set; }
-        public int R2 { get; set; }
-        public bool L2Click { get; set; }
-        public bool R2Click { get; set; }
-        public int DPad { get; set; }
-        public bool Square { get; set; }
-        public bool Cross { get; set; }
-        public bool Circle { get; set; }
-        public bool Triangle { get; set; }
-        public bool L1 { get; set; }
-        public bool R1 { get; set; }
-        public bool L3 { get; set; }
-        public bool R3 { get; set; }
-        public bool Create { get; set; }
-        public bool Options { get; set; }
-        public bool PS { get; set; }
-        public bool Touchpad { get; set; }
-        public bool Mute { get; set; }
     }
 }

@@ -3,106 +3,224 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>DualSense Hardware Monitor</title>
+  <meta name="theme-color" content="#15181e" />
+  <title>DualSense Reader</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
-  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Rajdhani:wght@600;700&display=swap" rel="stylesheet" />
 </head>
-<body>
-  <div class="dashboard">
-    
-    <!-- Header -->
-    <header class="header">
-      <div class="logo">
-        <span class="brand">DUALSENSE</span>
-        <span class="sub">HARDWARE TESTER & CALIBRATION</span>
-      </div>
-      <div class="status-badge" id="statusBadge">
-        <span class="dot"></span>
-        <span id="statusText">CONECTANDO...</span>
-      </div>
-    </header>
+<body data-status="connecting">
+  <header class="header">
+    <h1>DualSense Reader</h1>
+    <div class="status" role="status">
+      <span class="dot" aria-hidden="true"></span>
+      <span><strong id="statusText">Conectando ao leitor</strong> <span id="statusHint"></span></span>
+    </div>
+  </header>
 
-    <!-- ÁREA DO CONTROLE DUALSENSE -->
-    <div class="controller-wrapper">
-      <div class="controller-body">
-        
-        <!-- Vetor Ultra Detalhado do DualSense -->
-        <svg class="controller-outline-svg" viewBox="0 0 800 500" xmlns="http://www.w3.org/2000/svg">
-          <!-- Empunhaduras e Corpo Base -->
-          <path class="ds-body" d="M 230,80 C 330,70 470,70 570,80 C 620,85 680,120 720,200 C 760,280 780,380 735,460 C 715,495 660,490 615,420 C 580,360 540,325 400,325 C 260,325 220,360 185,420 C 140,490 85,495 65,460 C 20,380 40,280 80,200 C 120,120 180,85 230,80 Z" />
-          
-          <!-- Moldura Interior Preta (Painel do Touchpad/Analógicos) -->
-          <path class="ds-inner-black" d="M 270,125 L 530,125 C 555,125 565,140 560,170 L 535,290 C 515,360 475,390 400,390 C 325,390 285,360 265,290 L 240,170 C 235,140 245,125 270,125 Z" />
-          
-          <!-- Iluminação Lateral Lightbar (Tiras em Neon) -->
-          <path class="ds-lightbar-left" d="M 268,128 L 243,172 C 238,198 245,260 262,295" />
-          <path class="ds-lightbar-right" d="M 532,128 L 557,172 C 562,198 555,260 538,295" />
-        </svg>
+  <main>
+    <div class="bench">
+      <svg class="controller" viewBox="-20 28 1040 762" role="img" aria-label="Controle DualSense visto de frente, reagindo aos comandos">
+        <defs>
+          <linearGradient id="shell" x1="0.2" y1="0" x2="0.5" y2="1">
+            <stop offset="0" stop-color="#fdfdfe" />
+            <stop offset="0.5" stop-color="#eceef2" />
+            <stop offset="1" stop-color="#bfc4cd" />
+          </linearGradient>
+          <linearGradient id="shellEdge" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0" stop-color="#6d7583" stop-opacity="0.5" />
+            <stop offset="0.16" stop-color="#6d7583" stop-opacity="0" />
+            <stop offset="0.86" stop-color="#6d7583" stop-opacity="0" />
+            <stop offset="1" stop-color="#6d7583" stop-opacity="0.22" />
+          </linearGradient>
+          <linearGradient id="pad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#f8f9fb" />
+            <stop offset="1" stop-color="#dde0e6" />
+          </linearGradient>
+          <linearGradient id="core" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#23262c" />
+            <stop offset="0.55" stop-color="#15171b" />
+            <stop offset="1" stop-color="#0b0c0e" />
+          </linearGradient>
+          <linearGradient id="shoulder" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#d9dce2" />
+            <stop offset="1" stop-color="#9299a5" />
+          </linearGradient>
+          <linearGradient id="key" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#ffffff" />
+            <stop offset="1" stop-color="#d6dae1" />
+          </linearGradient>
+          <radialGradient id="well" cy="0.42">
+            <stop offset="0.72" stop-color="#050506" />
+            <stop offset="0.93" stop-color="#1b1d21" />
+            <stop offset="1" stop-color="#3a3e46" />
+          </radialGradient>
+          <radialGradient id="cap" cy="0.62">
+            <stop offset="0" stop-color="#34373e" />
+            <stop offset="0.72" stop-color="#24272c" />
+            <stop offset="1" stop-color="#17191d" />
+          </radialGradient>
+          <filter id="soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="7" /></filter>
+          <pattern id="grip" width="7" height="7" patternUnits="userSpaceOnUse">
+            <circle cx="3.5" cy="3.5" r="1" fill="#8d95a3" opacity="0.28" />
+          </pattern>
 
-        <!-- L1 e R1 -->
-        <div class="btn bumper left" id="btnL1">L1</div>
-        <div class="btn bumper right" id="btnR1">R1</div>
+          <path id="wing" d="M284 113 C246 101 200 101 166 119 C120 144 97 184 78 252 C46 366 13 492 5 612 C-1 704 20 770 80 772 C128 773 151 742 171 700 C195 650 212 606 230 566 C241 540 239 514 235 486 C228 432 246 390 284 362 C304 347 311 334 308 312 Z" />
+          <path id="trigger" d="M130 128 C132 82 156 52 198 46 L250 41 C273 39 285 52 287 72 L290 128 Z" />
+          <path id="dpadKey" d="M-19 -61 Q-19 -68 -12 -68 L12 -68 Q19 -68 19 -61 L19 -37 Q19 -33 16 -30 L3 -16 Q0 -13 -3 -16 L-16 -30 Q-19 -33 -19 -37 Z" />
+          <clipPath id="triggerClip"><use href="#trigger" /></clipPath>
 
-        <!-- L2 e R2 (Gatilhos) -->
-        <div class="trigger-container left">
-          <span class="trigger-title">L2 <small id="valL2">0%</small></span>
-          <div class="trigger-bar-bg"><div class="trigger-bar-fill" id="barL2"></div></div>
+          <g id="stickCap">
+            <circle r="59" fill="#0a0b0d" />
+            <circle r="57" fill="#202329" />
+            <circle class="stick-rim" r="52" fill="none" stroke="#3b3f47" stroke-width="7" stroke-dasharray="1.6 2.4" />
+            <circle r="45" fill="url(#cap)" />
+            <path d="M-32 -30 A44 44 0 0 1 32 -30" fill="none" stroke="#fff" stroke-opacity="0.09" stroke-width="3" stroke-linecap="round" />
+          </g>
+        </defs>
+
+        <g fill="#000" opacity="0.4" filter="url(#soft)"><ellipse cx="92" cy="772" rx="78" ry="9" /><ellipse cx="908" cy="772" rx="78" ry="9" /></g>
+
+        <!-- Gatilhos e ombros, atrás do corpo -->
+        <g data-trigger="L2">
+          <use href="#trigger" fill="url(#shoulder)" />
+          <g clip-path="url(#triggerClip)"><rect class="travel" x="125" y="36" width="170" height="56" /></g>
+          <text class="shoulder-label" x="226" y="68">L2</text>
+        </g>
+        <g transform="matrix(-1 0 0 1 1000 0)">
+          <g data-trigger="R2">
+            <use href="#trigger" fill="url(#shoulder)" />
+            <g clip-path="url(#triggerClip)"><rect class="travel" x="125" y="36" width="170" height="56" /></g>
+            <text class="shoulder-label" transform="matrix(-1 0 0 1 452 0)" x="226" y="68">R2</text>
+          </g>
+        </g>
+        <g data-key="L1" class="bumper">
+          <path d="M136 146 C138 106 162 84 200 80 L262 76 C282 75 290 84 291 98 L292 124 Z" />
+          <text class="shoulder-label" x="226" y="101">L1</text>
+        </g>
+        <g data-key="R1" class="bumper">
+          <path transform="matrix(-1 0 0 1 1000 0)" d="M136 146 C138 106 162 84 200 80 L262 76 C282 75 290 84 291 98 L292 124 Z" />
+          <text class="shoulder-label" x="774" y="101">R1</text>
+        </g>
+
+        <!-- Miolo preto -->
+        <path fill="url(#core)" d="M284 113 L716 113 C754 101 800 101 834 119 L922 252 L995 612 C1001 704 980 770 920 772 C866 776 836 744 813 700 C784 645 764 604 733 572 C712 553 684 548 648 548 L352 548 C316 548 288 553 267 572 C236 604 216 645 187 700 C164 744 134 776 80 772 C20 770 -1 704 5 612 L78 252 L166 119 C200 101 246 101 284 113 Z" />
+        <path d="M352 545 L648 545" stroke="#fff" stroke-opacity="0.12" stroke-width="2" />
+
+        <!-- Carcaça branca -->
+        <g id="leftShell">
+          <use href="#wing" fill="url(#shell)" />
+          <use href="#wing" fill="url(#shellEdge)" />
+          <path d="M9 600 C2 700 22 768 80 768 C126 769 148 740 168 698 L212 598 C140 640 70 640 9 600 Z" fill="url(#grip)" />
+          <path d="M168 122 C124 146 101 186 82 254" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" opacity="0.9" />
+        </g>
+        <use href="#leftShell" transform="matrix(-1 0 0 1 1000 0)" />
+
+        <!-- Barra de luz e touchpad -->
+        <g class="lightbar">
+          <path class="glow" d="M296 126 L317 298 Q321 330 352 331 M704 126 L683 298 Q679 330 648 331" filter="url(#soft)" />
+          <path d="M296 126 L317 298 Q321 330 352 331 M704 126 L683 298 Q679 330 648 331" />
+        </g>
+        <g data-key="Touchpad" class="touchpad">
+          <path d="M320 111 L680 111 Q697 111 695 129 L676 293 Q673 319 648 319 L352 319 Q327 319 324 293 L305 129 Q303 111 320 111 Z" />
+          <circle class="touch" r="17" />
+          <circle class="touch" r="17" />
+        </g>
+
+        <!-- Create e Options -->
+        <g data-key="Create" class="pill" transform="translate(259 172) rotate(-7)">
+          <rect x="-8" y="-18" width="16" height="36" rx="8" />
+          <path d="M-6 -36 L-6 -28 M0 -38 L0 -28 M6 -36 L6 -28" />
+        </g>
+        <g data-key="Options" class="pill" transform="translate(741 172) rotate(7)">
+          <rect x="-8" y="-18" width="16" height="36" rx="8" />
+          <path d="M-7 -38 L7 -38 M-7 -33 L7 -33 M-7 -28 L7 -28" />
+        </g>
+
+        <!-- Direcional -->
+        <g transform="translate(178 292)">
+          <circle r="82" fill="#8f97a5" opacity="0.13" />
+          <g class="dpad" data-key="Up"><use href="#dpadKey" /><path d="M0 -58 L6 -49 L-6 -49 Z" /></g>
+          <g class="dpad" data-key="Right" transform="rotate(90)"><use href="#dpadKey" /><path d="M0 -58 L6 -49 L-6 -49 Z" /></g>
+          <g class="dpad" data-key="Down" transform="rotate(180)"><use href="#dpadKey" /><path d="M0 -58 L6 -49 L-6 -49 Z" /></g>
+          <g class="dpad" data-key="Left" transform="rotate(270)"><use href="#dpadKey" /><path d="M0 -58 L6 -49 L-6 -49 Z" /></g>
+        </g>
+
+        <!-- Botões de ação -->
+        <g transform="translate(822 292)">
+          <circle r="90" fill="#8f97a5" opacity="0.13" />
+          <g class="face" data-key="Triangle" transform="translate(0 -54)" style="--on:#128a72"><circle r="27" /><path d="M0 -13 L12 8 L-12 8 Z" /></g>
+          <g class="face" data-key="Circle" transform="translate(54 0)" style="--on:#cf3f4a"><circle r="27" /><path d="M11 0 A11 11 0 1 1 -11 0 A11 11 0 1 1 11 0 Z" /></g>
+          <g class="face" data-key="Cross" transform="translate(0 54)" style="--on:#2f66c9"><circle r="27" /><path d="M-10 -10 L10 10 M10 -10 L-10 10" /></g>
+          <g class="face" data-key="Square" transform="translate(-54 0)" style="--on:#b8528f"><circle r="27" /><path d="M-10 -10 L10 -10 L10 10 L-10 10 Z" /></g>
+        </g>
+
+        <!-- Alto-falante, PS e mudo -->
+        <g stroke="#000" stroke-width="5" stroke-linecap="round" stroke-dasharray="0 11">
+          <path d="M456 352 H545 M461.500 363 H540 M456 374 H545 M461.500 385 H540" stroke="#4b5059" />
+          <path d="M456 351 H545 M461.500 362 H540 M456 373 H545 M461.500 384 H540" />
+        </g>
+        <g data-key="PS" class="ps"><rect x="466" y="426" width="68" height="46" rx="23" /><text x="500" y="457">PS</text></g>
+        <g data-key="Mute" class="mute"><rect x="475" y="496" width="50" height="13" rx="6.500" /></g>
+
+        <!-- Analógicos -->
+        <g transform="translate(334 456)">
+          <circle r="83" fill="url(#well)" />
+          <g class="stick" data-key="L3" id="stickL"><use href="#stickCap" /><circle class="stick-ring" r="52" /></g>
+        </g>
+        <g transform="translate(666 456)">
+          <circle r="83" fill="url(#well)" />
+          <g class="stick" data-key="R3" id="stickR"><use href="#stickCap" /><circle class="stick-ring" r="52" /></g>
+        </g>
+      </svg>
+
+      <section class="readout left" aria-label="Lado esquerdo">
+        <div class="trigger-readout">
+          <h2>Gatilho L2</h2>
+          <output id="valL2">0%</output>
+          <div class="bar"><i id="barL2"></i></div>
         </div>
-        <div class="trigger-container right">
-          <span class="trigger-title">R2 <small id="valR2">0%</small></span>
-          <div class="trigger-bar-bg"><div class="trigger-bar-fill" id="barR2"></div></div>
+        <div class="stick-readout">
+          <h2>Analógico esquerdo</h2>
+          <svg viewBox="-54 -54 108 108" aria-hidden="true">
+            <circle class="range" r="50" /><path class="axis" d="M-50 0 H50 M0 -50 V50" />
+            <circle class="dead" r="5" /><circle class="raw" id="rawL" r="4" /><circle class="point" id="pointL" r="4" />
+          </svg>
+          <dl><dt>X</dt><dd id="valLX">0,00</dd><dt>Y</dt><dd id="valLY">0,00</dd></dl>
         </div>
+      </section>
 
-        <!-- Touchpad, Create, Options, PS, Mic -->
-        <div class="btn option-btn create" id="btnCreate">|||</div>
-        <div class="btn option-btn options" id="btnOptions">≡</div>
-        <div class="btn touchpad" id="btnTouchpad">TOUCHPAD</div>
-        <div class="btn ps-btn" id="btnPS">PS</div>
-        <div class="btn mic-btn" id="btnMute">MIC</div>
-
-        <!-- D-Pad -->
-        <div class="dpad-group">
-          <div class="btn dpad-btn up" id="dpadUp">▲</div>
-          <div class="btn dpad-btn left" id="dpadLeft">◄</div>
-          <div class="btn dpad-btn right" id="dpadRight">►</div>
-          <div class="btn dpad-btn down" id="dpadDown">▼</div>
+      <section class="readout right" aria-label="Lado direito">
+        <div class="trigger-readout">
+          <h2>Gatilho R2</h2>
+          <output id="valR2">0%</output>
+          <div class="bar"><i id="barR2"></i></div>
         </div>
-
-        <!-- Botões de Ação -->
-        <div class="action-group">
-          <div class="btn action-btn triangle" id="btnTriangle">Δ</div>
-          <div class="btn action-btn square" id="btnSquare">□</div>
-          <div class="btn action-btn circle" id="btnCircle">○</div>
-          <div class="btn action-btn cross" id="btnCross">✕</div>
+        <div class="stick-readout">
+          <h2>Analógico direito</h2>
+          <svg viewBox="-54 -54 108 108" aria-hidden="true">
+            <circle class="range" r="50" /><path class="axis" d="M-50 0 H50 M0 -50 V50" />
+            <circle class="dead" r="5" /><circle class="raw" id="rawR" r="4" /><circle class="point" id="pointR" r="4" />
+          </svg>
+          <dl><dt>X</dt><dd id="valRX">0,00</dd><dt>Y</dt><dd id="valRY">0,00</dd></dl>
         </div>
-
-        <!-- Analógico Esquerdo -->
-        <div class="stick-base left">
-          <div class="stick-thumb" id="stickLeftDot"></div>
-        </div>
-
-        <!-- Analógico Direito -->
-        <div class="stick-base right">
-          <div class="stick-thumb" id="stickRightDot"></div>
-        </div>
-
-      </div>
+      </section>
     </div>
 
-    <!-- Painel de Calibração -->
-    <section class="calibration-card">
-      <div class="control-group">
-        <label for="sliderDeadzone">ZONA MORTA (DEADZONE): <strong id="lblDeadzone">10%</strong></label>
-        <input type="range" id="sliderDeadzone" min="0" max="40" value="10" step="1" />
+    <section class="calibration" aria-label="Calibração">
+      <div class="deadzone">
+        <label for="sliderDeadzone">Zona morta</label>
+        <input type="range" id="sliderDeadzone" min="0" max="50" value="10" step="1" disabled />
+        <output id="lblDeadzone" for="sliderDeadzone">10%</output>
       </div>
-
-      <div class="button-group">
-        <button id="btnCalibrate" class="btn-orange">CALIBRAR CENTRO</button>
-        <button id="btnReset" class="btn-outline">RESETAR FÁBRICA</button>
+      <p>Solte os dois analógicos antes de calibrar.</p>
+      <div class="actions">
+        <button id="btnCalibrate" class="primary" disabled>Calibrar centro</button>
+        <button id="btnReset" disabled>Restaurar padrão</button>
       </div>
     </section>
-
-  </div>
+  </main>
 
   <script src="app.js"></script>
 </body>

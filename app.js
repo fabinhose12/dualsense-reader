@@ -1,95 +1,152 @@
-const socket = new WebSocket('ws://127.0.0.1:8181');
-
-const statusBadge = document.getElementById('statusBadge');
-const statusText = document.getElementById('statusText');
-
-socket.onopen = () => {
-  if (statusBadge) statusBadge.className = 'status-badge connected';
-  if (statusText) statusText.innerText = 'CONECTADO';
+const SERVER = 'ws://127.0.0.1:8181';
+const RETRY_MS = 1500;
+const STICK_TRAVEL = 24;
+const REST = {
+  Connection: null, RawLX: 128, RawLY: 128, RawRX: 128, RawRY: 128,
+  CalibratedLX: 0, CalibratedLY: 0, CalibratedRX: 0, CalibratedRY: 0,
+  L2: 0, R2: 0, DPad: 8, Touches: [],
+};
+const STATUS = {
+  connecting: ['Conectando ao leitor', ''],
+  reconnecting: ['Reconectando ao leitor', 'Confira se o programa está aberto.'],
+  waiting: ['Controle desconectado', 'Ligue o DualSense por USB ou Bluetooth.'],
+  usb: ['Conectado por USB', ''],
+  bluetooth: ['Conectado por Bluetooth', ''],
+  demo: ['Simulação', 'Dados de teste, sem controle.'],
 };
 
-socket.onclose = () => {
-  if (statusBadge) statusBadge.className = 'status-badge';
-  if (statusText) statusText.innerText = 'DESCONECTADO';
-};
+const $ = (id) => document.getElementById(id);
+const keys = [...document.querySelectorAll('[data-key]')];
+const touches = [...document.querySelectorAll('.touch')];
+const deadRings = [...document.querySelectorAll('.dead')];
+const slider = $('sliderDeadzone');
+const number = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'negative' });
 
-socket.onmessage = (event) => {
-  const data = JSON.parse(event.data);
+let socket;
+let latest = null;
+let lastSlide = -Infinity;
 
-  // 1. Analógico Esquerdo Calibrado (-1.0 a +1.0)
-  if (data.CalibratedLX !== undefined) {
-    const moveX = data.CalibratedLX * 28;
-    const moveY = data.CalibratedLY * 28;
-    const stickLeft = document.getElementById('stickLeftDot');
-    if (stickLeft) {
-      stickLeft.style.transform = `translate(${moveX}px, ${moveY}px)`;
-      stickLeft.classList.toggle('active', data.L3);
-    }
-  }
-
-  // 2. Analógico Direito Calibrado (-1.0 a +1.0)
-  if (data.CalibratedRX !== undefined) {
-    const moveX = data.CalibratedRX * 28;
-    const moveY = data.CalibratedRY * 28;
-    const stickRight = document.getElementById('stickRightDot');
-    if (stickRight) {
-      stickRight.style.transform = `translate(${moveX}px, ${moveY}px)`;
-      stickRight.classList.toggle('active', data.R3);
-    }
-  }
-
-  // 3. Gatilhos L2 / R2
-  if (data.L2 !== undefined) {
-    document.getElementById('valL2').innerText = `${data.L2}%`;
-    document.getElementById('barL2').style.height = `${data.L2}%`;
-
-    document.getElementById('valR2').innerText = `${data.R2}%`;
-    document.getElementById('barR2').style.height = `${data.R2}%`;
-  }
-
-  // 4. Ombros
-  toggleActive('btnL1', data.L1);
-  toggleActive('btnR1', data.R1);
-
-  // 5. Botões de Ação
-  toggleActive('btnSquare', data.Square);
-  toggleActive('btnCross', data.Cross);
-  toggleActive('btnCircle', data.Circle);
-  toggleActive('btnTriangle', data.Triangle);
-
-  // 6. Especiais
-  toggleActive('btnCreate', data.Create);
-  toggleActive('btnOptions', data.Options);
-  toggleActive('btnTouchpad', data.Touchpad);
-  toggleActive('btnPS', data.PS);
-  toggleActive('btnMute', data.Mute);
-
-  // 7. D-Pad
-  const dpad = data.DPad;
-  toggleActive('dpadUp', dpad === 0 || dpad === 1 || dpad === 7);
-  toggleActive('dpadRight', dpad === 1 || dpad === 2 || dpad === 3);
-  toggleActive('dpadDown', dpad === 3 || dpad === 4 || dpad === 5);
-  toggleActive('dpadLeft', dpad === 5 || dpad === 6 || dpad === 7);
-};
-
-function toggleActive(id, condition) {
-  const el = document.getElementById(id);
-  if (el) el.classList.toggle('active', condition);
+function setStatus(name) {
+  if (document.body.dataset.status === name) return;
+  document.body.dataset.status = name;
+  [$('statusText').textContent, $('statusHint').textContent] = STATUS[name];
+  const hasReader = name !== 'connecting' && name !== 'reconnecting';
+  slider.disabled = $('btnReset').disabled = !hasReader;
+  $('btnCalibrate').disabled = !hasReader || name === 'waiting';
 }
 
-// Comandos do Painel de Calibração para o C#
-document.getElementById('btnCalibrate')?.addEventListener('click', () => {
-  socket.send(JSON.stringify({ action: 'calibrateCenter' }));
+function show(state) {
+  // Um desenho por quadro, sempre com o estado mais recente.
+  if (!latest) requestAnimationFrame(() => { render(latest); latest = null; });
+  latest = state;
+}
+
+function render(s) {
+  const pressed = {
+    ...s,
+    Up: [7, 0, 1].includes(s.DPad),
+    Right: [1, 2, 3].includes(s.DPad),
+    Down: [3, 4, 5].includes(s.DPad),
+    Left: [5, 6, 7].includes(s.DPad),
+  };
+  for (const el of keys) el.classList.toggle('on', Boolean(pressed[el.dataset.key]));
+
+  for (const side of ['L', 'R']) {
+    const x = s[`Calibrated${side}X`], y = s[`Calibrated${side}Y`], pull = s[`${side}2`];
+    $(`stick${side}`).style.transform = `translate(${x * STICK_TRAVEL}px, ${y * STICK_TRAVEL}px)`;
+    move($(`point${side}`), x * 50, y * 50);
+    move($(`raw${side}`), (s[`Raw${side}X`] - 128) / 128 * 50, (s[`Raw${side}Y`] - 128) / 128 * 50);
+    $(`val${side}X`).textContent = number.format(x);
+    $(`val${side}Y`).textContent = number.format(y);
+
+    $(`val${side}2`).textContent = `${pull}%`;
+    $(`bar${side}2`).style.transform = `scaleX(${pull / 100})`;
+    const trigger = document.querySelector(`[data-trigger="${side}2"]`);
+    trigger.style.transform = `translateY(${pull * 0.1}px)`;
+    trigger.querySelector('.travel').style.transform = `scaleY(${pull / 100})`;
+  }
+
+  touches.forEach((el, i) => {
+    const finger = s.Touches[i];
+    el.classList.toggle('on', Boolean(finger));
+    if (!finger) return;
+    // O touchpad estreita embaixo, então a largura útil acompanha a altura.
+    const half = 176 - finger.Y * 19;
+    move(el, 500 + (finger.X * 2 - 1) * half, 129 + finger.Y * 172);
+  });
+
+  if (s.Deadzone !== undefined) {
+    deadRings.forEach((ring) => ring.setAttribute('r', s.Deadzone / 2));
+    // Não puxa o controle da mão de quem está arrastando.
+    if (performance.now() - lastSlide > 400) {
+      slider.value = s.Deadzone;
+      $('lblDeadzone').textContent = `${s.Deadzone}%`;
+    }
+  }
+}
+
+function move(el, x, y) {
+  el.setAttribute('cx', x);
+  el.setAttribute('cy', y);
+}
+
+function connect() {
+  socket = new WebSocket(SERVER);
+  socket.onmessage = (event) => {
+    const state = JSON.parse(event.data);
+    setStatus(state.Connection ?? 'waiting');
+    show(state);
+  };
+  socket.onclose = () => {
+    setStatus('reconnecting');
+    show(REST);
+    setTimeout(connect, RETRY_MS);
+  };
+}
+
+let send = (message) => {
+  if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+};
+
+$('btnCalibrate').addEventListener('click', () => send({ action: 'calibrateCenter' }));
+$('btnReset').addEventListener('click', () => {
+  lastSlide = -Infinity;
+  send({ action: 'resetCalibration' });
+});
+slider.addEventListener('input', () => {
+  lastSlide = performance.now();
+  $('lblDeadzone').textContent = `${slider.value}%`;
+  send({ action: 'setDeadzone', value: slider.valueAsNumber });
 });
 
-document.getElementById('btnReset')?.addEventListener('click', () => {
-  socket.send(JSON.stringify({ action: 'resetCalibration' }));
-  document.getElementById('sliderDeadzone').value = 10;
-  document.getElementById('lblDeadzone').innerText = '10%';
-});
+// index.html?demo mostra a tela com dados simulados, sem leitor nem controle.
+function startDemo() {
+  const sequence = ['Cross', 'Circle', 'Triangle', 'Square', 'L1', 'R1', 'Create', 'Options', 'PS', 'Mute', 'L3', 'R3', 'Touchpad'];
+  let deadzone = 10;
+  send = ({ action, value }) => {
+    if (action === 'setDeadzone') deadzone = value;
+    if (action === 'resetCalibration') deadzone = 10;
+  };
+  setStatus('demo');
+  setInterval(() => {
+    const t = performance.now() / 1000;
+    const wave = (speed, phase = 0) => Math.sin(t * speed + phase);
+    const raw = { LX: wave(1.3), LY: wave(1.3, 1.6), RX: wave(0.9, 2) * 0.7, RY: wave(1.7) * 0.7 };
+    const state = { ...REST, Deadzone: deadzone, L2: Math.round(50 + 50 * wave(1.1)), R2: Math.round(50 + 50 * wave(1.1, 2.4)) };
+    for (const side of ['L', 'R']) {
+      const x = raw[`${side}X`], y = raw[`${side}Y`], size = Math.hypot(x, y), dead = deadzone / 100;
+      const scale = size <= dead ? 0 : Math.min(1, (size - dead) / (1 - dead)) / size;
+      Object.assign(state, {
+        [`Raw${side}X`]: 128 + x * 127, [`Raw${side}Y`]: 128 + y * 127,
+        [`Calibrated${side}X`]: x * scale, [`Calibrated${side}Y`]: y * scale,
+      });
+    }
+    state[sequence[Math.floor(t / 0.7) % sequence.length]] = true;
+    state.DPad = Math.floor(t / 0.5) % 9;
+    state.Touches = [{ X: 0.5 + wave(0.8) * 0.38, Y: 0.5 + wave(1.6) * 0.3 }];
+    show(state);
+  }, 16);
+}
 
-document.getElementById('sliderDeadzone')?.addEventListener('input', (e) => {
-  const val = e.target.value;
-  document.getElementById('lblDeadzone').innerText = `${val}%`;
-  socket.send(JSON.stringify({ action: 'setDeadzone', value: parseFloat(val) }));
-});
+if (new URLSearchParams(location.search).has('demo')) startDemo();
+else connect();

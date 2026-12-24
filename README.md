@@ -8,18 +8,19 @@ Um utilitário em **C# / .NET** para leitura e análise em tempo real dos dados 
 
 - [x] Conexão e detecção do dispositivo HID (Sony DualSense).
 - [x] Leitura contínua dos relatórios de entrada (*Input Reports*).
-- [ ] Mapeamento completo dos analógicos (LX, LY, RX, RY).
-- [ ] Mapeamento dos botões (D-Pad, Ações, Ombro, Triggers e Touchpad).
+- [x] Mapeamento completo dos analógicos (LX, LY, RX, RY).
+- [x] Mapeamento dos botões (D-Pad, Ações, Ombro, Triggers e Touchpad).
 - [ ] Leitura do giroscópio e acelerômetro.
 - [ ] Envio de relatórios de funcionalidade (*Feature Reports*) para recalibração dos sensores e analógicos.
-- [ ] Interface gráfica (GUI) dedicada.
+- [x] Interface gráfica no navegador, com zona morta e calibração de centro.
 
 ---
 
 ## 🛠️ Tecnologias Utilizadas
 
-- **Linguagem:** C# (.NET 8.0+)
+- **Linguagem:** C# (.NET 10)
 - **Biblioteca HID:** [HidSharp](https://www.nuget.org/packages/HidSharp)
+- **Servidor WebSocket:** [Fleck](https://www.nuget.org/packages/Fleck)
 - **Plataforma Target:** Windows (suporte a Linux/macOS via .NET Cross-Platform)
 
 ---
@@ -36,7 +37,7 @@ Um utilitário em **C# / .NET** para leitura e análise em tempo real dos dados 
 ## 🚀 Como Executar o Projeto
 
 ### Pré-requisitos
-- [.NET 8.0 SDK](https://dotnet.microsoft.com/download) ou superior instalado.
+- [.NET 10 SDK](https://dotnet.microsoft.com/download) instalado.
 - Um controle DualSense conectado via cabo USB ou Bluetooth.
 
 > **Nota:** Certifique-se de fechar softwares como **Steam** ou **DS4Windows** antes de executar, pois eles podem tomar posse exclusiva da comunicação HID com o controle.
@@ -46,7 +47,7 @@ Um utilitário em **C# / .NET** para leitura e análise em tempo real dos dados 
 1. **Clonar o repositório:**
    ```bash
    git clone https://github.com/fabinhose12/dualsense-reader.git
-   cd dualsense-reader/DualSenseReader
+   cd dualsense-reader
    ```
 
 2. **Restaurar dependências:**
@@ -54,10 +55,17 @@ Um utilitário em **C# / .NET** para leitura e análise em tempo real dos dados 
    dotnet restore
    ```
 
-3. **Executar a aplicação:**
+3. **Executar o leitor:**
    ```bash
    dotnet run
    ```
+
+4. **Abrir a tela:** abra o `index.html` no navegador do mesmo computador. A ordem não importa: a tela e o leitor se reconectam sozinhos.
+
+### Sem um controle por perto
+
+- `index.html?demo` mostra a tela com dados simulados.
+- `dotnet run -- --testar` verifica a leitura dos relatórios USB e Bluetooth.
 
 ---
 
@@ -65,7 +73,10 @@ Um utilitário em **C# / .NET** para leitura e análise em tempo real dos dados 
 
 ```text
 DualSenseReader/
-├── Program.cs           # Ponto de entrada e loop de leitura HID
+├── Program.cs            # Conexão com o controle e servidor WebSocket
+├── DualSenseReport.cs    # Leitura dos relatórios HID e calibração
+├── SelfTest.cs           # Verificação sem controle físico
+├── index.html, style.css, app.js  # Tela no navegador
 ├── DualSenseReader.csproj # Arquivo de configuração e dependências do .NET
 └── .gitignore           # Filtro de arquivos compilados e temporários
 ```
